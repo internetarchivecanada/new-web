@@ -24,7 +24,7 @@
   const FLAG = { adult: 'Adult', gambling: 'Gambling', phishing: 'Phishing', scam: 'Scam' };
   let ALL = [], FLAGGED = null, SOURCES = {}, STATS = {};
   // Until sites.json (megabytes) arrives, the plain first view is drawn from data/first.json (the newest 60).
-  let PARTIAL = false, FIRST_TOTAL = 0;
+  let PARTIAL = false, FIRST_TOTAL = 0, FIRST_DAYS = [];
   const rowsToObjects = (j) => j.sites.map((r) => { const d = {}; j.fields.forEach((k, i) => { d[k] = r[i]; }); return d; });
 
   function params() {
@@ -131,9 +131,12 @@
       '</div></li>';
   }
 
-  function days(o, list) {
+  function days(o) {
     const c = new Map();
     filter(o, 'day').forEach((d) => { const k = day(d.seen); c.set(k, (c.get(k) || 0) + 1); });
+    drawDays(o, c);
+  }
+  function drawDays(o, c) {
     const keys = [...c.keys()].sort().slice(-45);
     const max = Math.max(1, ...keys.map((k) => c.get(k)));
     $('days').innerHTML = keys.length < 2 ? '' : '<span class="lbl">Found per day</span><div class="bars">' + keys.map((k) => {
@@ -157,6 +160,7 @@
       grid.innerHTML = ALL.map(card).join('');
       $('count').textContent = (FIRST_TOTAL || ALL.length).toLocaleString() + ' sites, showing the first ' + ALL.length.toLocaleString();
       $('more').innerHTML = '';
+      drawDays(o, new Map(FIRST_DAYS));
       return;
     }
     KEYS.forEach((k) => {
@@ -187,7 +191,7 @@
     $('count').textContent = list.length.toLocaleString() + (list.length === 1 ? ' site' : ' sites') +
       (shown.length < list.length ? ', showing the first ' + shown.length.toLocaleString() : '');
     $('more').innerHTML = shown.length < list.length ? '<a class="btn" href="' + esc(href(Object.assign({}, o, { page: String(page + 1) }))) + '">Show more</a>' : '';
-    days(o, list);
+    days(o);
     const active = KEYS.filter((k) => o[k] && !['page', 'sort'].includes(k));
     $('active').innerHTML = active.length ? '<a href="./">Clear all filters</a>' : '';
     document.title = (o.q || o.topic || o.tech || o.platform ? [o.q, o.topic, o.tech, o.platform && platName(o.platform)].filter(Boolean).join(', ') + ' · ' : '') + 'New Web Explorer';
@@ -251,7 +255,7 @@
   // The plain first view (no filters, search or later page) is drawn at once from the small file.
   if (!location.search) {
     fetch('data/first.json').then((r) => r.json())
-      .then((j) => { if (!full && !location.search) { PARTIAL = true; FIRST_TOTAL = j.total; load(j); } }).catch(() => {});
+      .then((j) => { if (!full && !location.search) { PARTIAL = true; FIRST_TOTAL = j.total; FIRST_DAYS = j.days || []; load(j); } }).catch(() => {});
   }
   whole.catch(() => { $('stats').textContent = 'The list could not be loaded. Please try again later.'; });
 })();

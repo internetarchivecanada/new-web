@@ -57,6 +57,7 @@ def rows(db, flagged=False):
 
 
 FIRST_PAGE = 60          # the explorer's PER_PAGE
+CHART_DAYS = 45          # the bars in the explorer's "Found per day" chart
 
 
 def write(db):
@@ -81,8 +82,10 @@ def write(db):
     seen, starter = FIELDS.index('seen'), FIELDS.index('starter')
     plain = [r for r in data if not r[starter]]
     first_page = sorted(plain, key=lambda r: -r[seen])[:FIRST_PAGE]
+    # Daily counts too (UTC, as app.js counts them), so the chart is drawn without waiting for sites.json.
+    days = sorted(Counter(time.strftime('%Y-%m-%d', time.gmtime(r[seen])) for r in plain).items())[-CHART_DAYS:]
     with open(os.path.join(out, 'first.json.tmp'), 'w') as f:
-        json.dump({'stats': stats, 'fields': FIELDS, 'tech_groups': sorted(GROUP.items()), 'total': len(plain), 'sites': first_page},
+        json.dump({'stats': stats, 'fields': FIELDS, 'tech_groups': sorted(GROUP.items()), 'total': len(plain), 'days': days, 'sites': first_page},
                   f, separators=(',', ':'), ensure_ascii=False)
     os.replace(os.path.join(out, 'first.json.tmp'), os.path.join(out, 'first.json'))
     held = list(rows(db, flagged=True))
