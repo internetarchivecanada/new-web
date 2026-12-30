@@ -14,6 +14,7 @@ import json, os, time, urllib.parse
 from collections import Counter
 from .common import connect, log
 from .classify import GROUP
+from . import search
 
 EXPLORER = os.environ.get('NEWWEB_EXPLORER', '/opt/services/new-web/public')
 BASE = 'https://wayback-labs.sf.archive.org/new-web/'
@@ -137,6 +138,10 @@ def write(db):
                   f, separators=(',', ':'), ensure_ascii=False)
     os.replace(os.path.join(out, 'first.json.tmp'), os.path.join(out, 'first.json'))
     write_split(out, stats, ids, data)
+    try:          # the page can search without it, so a failure must not stop the export
+        search.build(ids, data, FIELDS, SOURCES)
+    except Exception as e:
+        log('export', 'search index not built', type(e).__name__, e)
     held = [r for _, r in rows(db, flagged=True)]
     with open(os.path.join(out, 'flagged.json.tmp'), 'w') as f:
         json.dump({'fields': FIELDS + ['flags'], 'sites': held}, f, separators=(',', ':'), ensure_ascii=False)

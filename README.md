@@ -17,6 +17,7 @@ Finds newly published small sites, explorers and web apps, and measures how fast
 | `labs` | the Wayback Machine Labs landing page, every 6 h | each tile as its own site (`wayback-labs.sf.archive.org/<name>` is a path site, like github.io projects) |
 | `spn` | Save Page Now | saves each new site's shared URL, newest first, 6 at a time with the account in ia.ini. If the account is refused (HTTP 401, as from 2026-11-14) it falls back to anonymous saves, one every 20 s, and re-checks the account hourly |
 | `listing` | — | writes the running list every 15 min: `list/index.html` (filterable) and `list/sites.tsv` next to the database |
+| `search` | — | answers the explorer's searches (`/new-web/api/search`, port 8382) from an index the listing job rebuilds; searches are sent in the request body and are not logged |
 | `shots` | — | about an hour after a site is found and answers: a screenshot (480 px WEBP), its title, description, language, what it was built with and its topics (`classify.py`); flags adult, phishing, gambling and scam pages so the explorer leaves them out |
 | `liveness` | — | checks the shared URL ~1 h, then 1, 7, 30, 60 and 90 days after first sighting; detects platforms' "nothing deployed here" pages |
 

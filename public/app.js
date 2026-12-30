@@ -24,9 +24,10 @@
   const FLAG = { adult: 'Adult', gambling: 'Gambling', phishing: 'Phishing', scam: 'Scam' };
   let ALL = [], FLAGGED = null, SOURCES = {}, STATS = {};
   // index.json holds only what filters, sorting and the chart need. A site's other details arrive in data/rows/
-  // when its card is shown, and the words to search in data/search.json when someone first searches.
+  // when its card is shown. Searches are answered by api/search; data/search.json is the fallback.
   let CHUNK = 200, TEXT = false, TEXT_LOADING = null, SEQ = 0;
   const CHUNKS = new Map();
+  const HITS = new Map();          // query -> ids of the sites it matches, from the search service
   const get = (url) => fetch(url, { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); });
   // Until index.json arrives, the plain first view is drawn from data/first.json (the newest 60).
   let PARTIAL = false, FIRST_TOTAL = 0, FIRST_DAYS = [];
@@ -37,6 +38,15 @@
     return j.ids.map((id, i) => ({ id, seen: j.seen[i], starter: j.starter[i], mentions: j.mentions[i], points: j.points[i],
       wayback: j.wayback[i], platform: v.platform[j.platform[i]], sources: v.sources[j.sources[i]], tech: v.tech[j.tech[i]],
       topics: v.topics[j.topics[i]], lang: v.lang[j.lang[i]], status: v.status[j.status[i]] }));
+  }
+  const query = (o) => (o.q || '').toLowerCase().trim();
+  // Asks the search service which sites match. Without it, the words of every site are fetched and searched here.
+  function loadSearch(q) {
+    return fetch('api/search', { method: 'POST', body: q }).then((r) => { if (!r.ok) throw new Error('search ' + r.status); return r.json(); }).then((j) => {
+      let id = 0;
+      if (HITS.size > 20) HITS.clear();
+      HITS.set(q, new Set(j.ids.map((step) => (id += step))));
+    }).catch(loadText);
   }
   function loadText() {
     if (!TEXT_LOADING) {
@@ -87,13 +97,14 @@
   const haystack = (d) => d._h || (d._h = [d.title, d.site, d.desc, platName(d.platform), ...d.sources.map((s) => SOURCES[s] || s), ...d.tech].join(' ').toLowerCase());
 
   function filter(o, ignore) {
-    const q = (o.q || '').toLowerCase().trim();
+    const q = query(o);
+    const hits = q && !o.flagged && HITS.get(q);
     const now = Date.now() / 1000;
     const pool = o.flagged ? (FLAGGED || []) : ALL;
     return pool.filter((d) => {
       if (!o.starters && d.starter) return false;
       if (o.flagged && o.flagged !== 'all' && !d.flags.includes(o.flagged)) return false;
-      if (q && !q.split(/\s+/).every((w) => haystack(d).includes(w))) return false;
+      if (q && !(hits ? hits.has(d.id) : q.split(/\s+/).every((w) => haystack(d).includes(w)))) return false;
       if (ignore !== 'since' && o.since && d.seen < now - o.since * 86400) return false;
       if (ignore !== 'day' && o.day && day(d.seen) !== o.day) return false;
       if (ignore !== 'source' && o.source && !d.sources.includes(o.source)) return false;
@@ -216,9 +227,9 @@
     form.elements.saved.value = o.saved || '';
     form.elements.flagged.value = o.flagged || '';
     $('flagnote').hidden = !o.flagged;
-    if (o.q && !o.flagged && !TEXT) {
+    if (query(o) && !o.flagged && !TEXT && !HITS.has(query(o))) {
       $('count').textContent = 'Loading search…';
-      loadText().then(() => { if (seq === SEQ) render(); })
+      loadSearch(query(o)).then(() => { if (seq === SEQ) render(); })
         .catch(() => { if (seq === SEQ) $('count').textContent = 'Search could not be loaded. Please try again.'; });
       return;
     }

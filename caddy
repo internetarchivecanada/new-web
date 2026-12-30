@@ -1,6 +1,10 @@
 redir /new-web /new-web/
 handle_path /new-web/* {
 	root * /opt/services/new-web/public
+	# Search is answered by newweb/search.py on this port.
+	handle /api/search {
+		reverse_proxy 127.0.0.1:8382
+	}
 	# Pages are checked for a newer copy on every visit, so a deploy shows at once.
 	@pages path / *.html
 	header @pages Cache-Control no-cache
