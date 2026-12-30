@@ -1,4 +1,8 @@
-"""Writes the explorer's data: <EXPLORER>/data/sites.json, data/stats.json and sitemap.xml.
+"""Writes the explorer's data: <EXPLORER>/data/*.json and sitemap.xml.
+
+The explorer loads index.json (what its menus, sorting and chart need), rows/<n>.json (full details, only for the
+cards on screen) and search.json (titles and descriptions, only when someone searches). sites.json is the whole list
+in one file, for other programs and readers without JavaScript. Sites are matched across these files by database row id.
 
 Only sites that were looked at (shots.py) and not flagged as adult, phishing, gambling or scam go in sites.json.
 Flagged sites go in data/flagged.json (same fields plus 'flags'), which the explorer loads only when a viewer turns
@@ -25,7 +29,8 @@ Q = '''SELECT s.site, s.first_url, s.platform, s.first_seen, s.sources, s.mentio
           (SELECT ref FROM mentions m WHERE m.site = s.site AND m.source = 'hf' LIMIT 1),
           (SELECT group_concat(DISTINCT json_extract(extra, '$.tool')) FROM mentions m
              WHERE m.site = s.site AND json_extract(extra, '$.tool') IS NOT NULL),
-          (SELECT json_extract(extra, '$.article') FROM mentions m WHERE m.site = s.site AND m.source = 'devto' LIMIT 1)
+          (SELECT json_extract(extra, '$.article') FROM mentions m WHERE m.site = s.site AND m.source = 'devto' LIMIT 1),
+          s.rowid
    FROM sites s JOIN profiles p ON p.site = s.site LEFT JOIN captures c ON c.site = s.site AND c.status = 'success'
    WHERE p.ok = 1 AND (p.flags = '[]') = ?
    ORDER BY s.first_seen DESC'''
@@ -47,21 +52,64 @@ def status_word(v):
 def rows(db, flagged=False):
     for r in db.execute(Q, (0 if flagged else 1,)):
         (site, url, plat, seen, sources, mentions, verdict, checks, thumb, title, desc, lang, tech, topics,
-         starter, ts, flags, hn, repo, points, space, tools, article) = r
+         starter, ts, flags, hn, repo, points, space, tools, article, rid) = r
         tech = json.loads(tech or '[]')
         tech = [t for t in (tools or '').split(',') if t and t not in tech] + tech   # the agent first
         row = [site, url, plat, seen, [s for s in (sources or '').split(',') if s], mentions, status_word(verdict),
                thumb, (title or '')[:160], (desc or '')[:240], (lang or '').split('-')[0].lower()[:5],
                tech, json.loads(topics or '[]'), starter, ts, hn, repo, points, space, article]
-        yield row + [json.loads(flags)] if flagged else row
+        yield rid, row + [json.loads(flags)] if flagged else row
 
 
 FIRST_PAGE = 60          # the explorer's PER_PAGE
+CHUNK = 200              # row ids per rows/<n>.json
+
+
+def save(path, obj, only_if_changed=False):
+    """Writes JSON in one step. An unchanged file can be left alone, so browsers keep their copy."""
+    text = json.dumps(obj, separators=(',', ':'), ensure_ascii=False)
+    if only_if_changed:
+        try:
+            with open(path) as f:
+                if f.read() == text:
+                    return
+        except FileNotFoundError:
+            pass
+    with open(path + '.tmp', 'w') as f:
+        f.write(text)
+    os.replace(path + '.tmp', path)
+
+
+def write_split(out, stats, ids, data):
+    """rows/<n>.json and search.json first, index.json last: the index never names a site the others lack."""
+    col = {name: [r[i] for r in data] for i, name in enumerate(FIELDS)}
+    chunks = {}
+    for rid, r in zip(ids, data):
+        chunks.setdefault(rid // CHUNK, []).append((rid, r))
+    rows_dir = os.path.join(out, 'rows')
+    os.makedirs(rows_dir, exist_ok=True)
+    for n, members in chunks.items():
+        members.sort(key=lambda m: m[0])
+        save(os.path.join(rows_dir, f'{n}.json'),
+             {'fields': FIELDS, 'ids': [m[0] for m in members], 'sites': [m[1] for m in members]}, only_if_changed=True)
+    save(os.path.join(out, 'search.json'), {'ids': ids, 'site': col['site'], 'title': col['title'], 'desc': col['desc']})
+    index = {'stats': stats, 'tech_groups': sorted(GROUP.items()), 'chunk': CHUNK, 'ids': ids, 'seen': col['seen'],
+             'starter': col['starter'], 'mentions': col['mentions'], 'points': [v or 0 for v in col['points']],
+             'wayback': [1 if v else 0 for v in col['wayback']], 'values': {}}
+    for name in ('platform', 'sources', 'tech', 'topics', 'lang', 'status'):
+        table = {}           # each distinct value once; the column holds its number
+        index[name] = [table.setdefault(json.dumps(v), len(table)) for v in col[name]]
+        index['values'][name] = [json.loads(k) for k in table]
+    save(os.path.join(out, 'index.json'), index)
+    for name in os.listdir(rows_dir):
+        if name.endswith('.json') and int(name[:-5]) not in chunks:
+            os.remove(os.path.join(rows_dir, name))
 CHART_DAYS = 45          # the bars in the explorer's "Found per day" chart
 
 
 def write(db):
-    data = list(rows(db))
+    found = list(rows(db))
+    ids, data = [rid for rid, _ in found], [r for _, r in found]
     out = os.path.join(EXPLORER, 'data')
     os.makedirs(out, exist_ok=True)
     total = db.execute('SELECT count(*) FROM sites').fetchone()[0]
@@ -88,7 +136,8 @@ def write(db):
         json.dump({'stats': stats, 'fields': FIELDS, 'tech_groups': sorted(GROUP.items()), 'total': len(plain), 'days': days, 'sites': first_page},
                   f, separators=(',', ':'), ensure_ascii=False)
     os.replace(os.path.join(out, 'first.json.tmp'), os.path.join(out, 'first.json'))
-    held = list(rows(db, flagged=True))
+    write_split(out, stats, ids, data)
+    held = [r for _, r in rows(db, flagged=True)]
     with open(os.path.join(out, 'flagged.json.tmp'), 'w') as f:
         json.dump({'fields': FIELDS + ['flags'], 'sites': held}, f, separators=(',', ':'), ensure_ascii=False)
     os.replace(os.path.join(out, 'flagged.json.tmp'), os.path.join(out, 'flagged.json'))

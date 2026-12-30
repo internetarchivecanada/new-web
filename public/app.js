@@ -1,4 +1,4 @@
-// New Web Explorer: loads data/sites.json and filters it in the browser. Every view has its own address
+// New Web Explorer: loads data/index.json and filters it in the browser. Every view has its own address
 // (the filters are in the query string), and "More" is a real link, so the views can be archived.
 (function () {
   'use strict';
@@ -23,9 +23,50 @@
   // Flagged sites (adult, gambling, phishing, scam) are in a separate file, loaded only when a viewer asks for them.
   const FLAG = { adult: 'Adult', gambling: 'Gambling', phishing: 'Phishing', scam: 'Scam' };
   let ALL = [], FLAGGED = null, SOURCES = {}, STATS = {};
-  // Until sites.json (megabytes) arrives, the plain first view is drawn from data/first.json (the newest 60).
+  // index.json holds only what filters, sorting and the chart need. A site's other details arrive in data/rows/
+  // when its card is shown, and the words to search in data/search.json when someone first searches.
+  let CHUNK = 200, TEXT = false, TEXT_LOADING = null, SEQ = 0;
+  const CHUNKS = new Map();
+  const get = (url) => fetch(url, { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); });
+  // Until index.json arrives, the plain first view is drawn from data/first.json (the newest 60).
   let PARTIAL = false, FIRST_TOTAL = 0, FIRST_DAYS = [];
   const rowsToObjects = (j) => j.sites.map((r) => { const d = {}; j.fields.forEach((k, i) => { d[k] = r[i]; }); return d; });
+
+  function indexToObjects(j) {
+    const v = j.values;
+    return j.ids.map((id, i) => ({ id, seen: j.seen[i], starter: j.starter[i], mentions: j.mentions[i], points: j.points[i],
+      wayback: j.wayback[i], platform: v.platform[j.platform[i]], sources: v.sources[j.sources[i]], tech: v.tech[j.tech[i]],
+      topics: v.topics[j.topics[i]], lang: v.lang[j.lang[i]], status: v.status[j.status[i]] }));
+  }
+  function loadText() {
+    if (!TEXT_LOADING) {
+      TEXT_LOADING = get('data/search.json').then((j) => {
+        const at = new Map(j.ids.map((id, i) => [id, i]));
+        ALL.forEach((d) => { const i = at.get(d.id); if (i !== undefined) { d.site = j.site[i]; d.title = j.title[i]; d.desc = j.desc[i]; } });
+        TEXT = true;
+      });
+      TEXT_LOADING.catch(() => { TEXT_LOADING = null; });   // the next search tries again
+    }
+    return TEXT_LOADING;
+  }
+  // Fills in the details (address, picture, links) of the sites about to be shown.
+  function loadCards(list) {
+    const need = new Map();
+    list.forEach((d) => {
+      if (d.url) return;
+      const n = Math.floor(d.id / CHUNK);
+      if (!need.has(n)) need.set(n, []);
+      need.get(n).push(d);
+    });
+    return Promise.all([...need].map(([n, sites]) => {
+      if (!CHUNKS.has(n)) {
+        const p = get('data/rows/' + n + '.json').then((j) => new Map(rowsToObjects(j).map((row, i) => [j.ids[i], row])));
+        p.catch(() => CHUNKS.delete(n));
+        CHUNKS.set(n, p);
+      }
+      return CHUNKS.get(n).then((found) => sites.forEach((d) => Object.assign(d, found.get(d.id))));
+    }));
+  }
 
   function params() {
     const u = new URLSearchParams(location.search), o = {};
@@ -149,6 +190,7 @@
 
   function render() {
     const o = params();
+    const seq = ++SEQ;          // a later render makes this one's late answers stale
     if (o.flagged && !FLAGGED) {
       grid.innerHTML = ''; $('count').textContent = 'Loading flagged sites…';
       fetch('data/flagged.json', { cache: 'no-cache' }).then((r) => r.json()).then((j) => { FLAGGED = rowsToObjects(j); render(); })
@@ -174,6 +216,12 @@
     form.elements.saved.value = o.saved || '';
     form.elements.flagged.value = o.flagged || '';
     $('flagnote').hidden = !o.flagged;
+    if (o.q && !o.flagged && !TEXT) {
+      $('count').textContent = 'Loading search…';
+      loadText().then(() => { if (seq === SEQ) render(); })
+        .catch(() => { if (seq === SEQ) $('count').textContent = 'Search could not be loaded. Please try again.'; });
+      return;
+    }
     fillSelect('source', o, (d) => d.sources, (v) => SOURCES[v] || v);
     fillSelect('platform', o, (d) => [d.platform], platName);
     fillSelect('tech', o, (d) => d.tech, (v) => v);
@@ -187,10 +235,18 @@
       : sort === 'points' ? (b.points || 0) - (a.points || 0) || b.seen - a.seen : b.seen - a.seen);
     const page = Math.max(1, parseInt(o.page || '1', 10));
     const shown = list.slice(0, page * PER_PAGE);
-    grid.innerHTML = shown.map(card).join('');
-    $('count').textContent = list.length.toLocaleString() + (list.length === 1 ? ' site' : ' sites') +
-      (shown.length < list.length ? ', showing the first ' + shown.length.toLocaleString() : '');
-    $('more').innerHTML = shown.length < list.length ? '<a class="btn" href="' + esc(href(Object.assign({}, o, { page: String(page + 1) }))) + '">Show more</a>' : '';
+    const draw = () => {
+      grid.innerHTML = shown.filter((d) => d.url).map(card).join('');
+      $('count').textContent = list.length.toLocaleString() + (list.length === 1 ? ' site' : ' sites') +
+        (shown.length < list.length ? ', showing the first ' + shown.length.toLocaleString() : '');
+      $('more').innerHTML = shown.length < list.length ? '<a class="btn" href="' + esc(href(Object.assign({}, o, { page: String(page + 1) }))) + '">Show more</a>' : '';
+    };
+    if (shown.every((d) => d.url)) draw();
+    else {
+      $('count').textContent = 'Loading…';
+      loadCards(shown).then(() => { if (seq === SEQ) draw(); })
+        .catch(() => { if (seq === SEQ) $('count').textContent = 'These sites could not be loaded. Please try again.'; });
+    }
     days(o);
     const active = KEYS.filter((k) => o[k] && !['page', 'sort'].includes(k));
     $('active').innerHTML = active.length ? '<a href="./">Clear all filters</a>' : '';
@@ -231,8 +287,8 @@
   });
   window.addEventListener('popstate', render);
 
-  function load(j) {
-    ALL = rowsToObjects(j);
+  function load(j, sites) {
+    ALL = sites;
     SOURCES = j.stats.sources;
     STATS = j.stats;
     (j.tech_groups || []).forEach(([t, g]) => { TECH_GROUP[t] = g; });
@@ -251,11 +307,11 @@
   }
 
   let full = false;
-  const whole = fetch('data/sites.json', { cache: 'no-cache' }).then((r) => r.json()).then((j) => { full = true; PARTIAL = false; load(j); });
+  const whole = get('data/index.json').then((j) => { full = true; PARTIAL = false; CHUNK = j.chunk; load(j, indexToObjects(j)); });
   // The plain first view (no filters, search or later page) is drawn at once from the small file.
   if (!location.search) {
     fetch('data/first.json').then((r) => r.json())
-      .then((j) => { if (!full && !location.search) { PARTIAL = true; FIRST_TOTAL = j.total; FIRST_DAYS = j.days || []; load(j); } }).catch(() => {});
+      .then((j) => { if (!full && !location.search) { PARTIAL = true; FIRST_TOTAL = j.total; FIRST_DAYS = j.days || []; load(j, rowsToObjects(j)); } }).catch(() => {});
   }
   whole.catch(() => { $('stats').textContent = 'The list could not be loaded. Please try again later.'; });
 })();

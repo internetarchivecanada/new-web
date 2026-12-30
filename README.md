@@ -30,7 +30,7 @@ API keys.
 ## The explorer (studio tile `new-web`)
 https://wayback-labs.sf.archive.org/new-web/ is a static tile: Caddy serves `public/` from `/opt/services/new-web`, a
 checkout of this repo (DEPLOY.md in internetarchivecanada/waybacklabs). `public/index.html`, `app.js`, `style.css` and
-`about.html` are tracked; `public/data/sites.json`, `public/thumbs/` and `public/sitemap.xml` are written there by the
+`about.html` are tracked; `public/data/`, `public/thumbs/` and `public/sitemap.xml` are written there by the
 `listing` and `shots` jobs and are never committed. Filters live in the query string (`?topic=…&tech=…&day=…`), so every
 view has its own address.
 
